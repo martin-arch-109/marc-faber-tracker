@@ -24,8 +24,9 @@ ALERT_FEEDS = os.getenv("GOOGLE_ALERT_FEEDS", "").split()
 STATE = Path("data/state.json")
 FEED = Path("docs/feed.json")
 UA = {"User-Agent": "Mozilla/5.0 (compatible; FaberTracker/2.0)"}
+LOOKBACK_DAYS = 60
 NOW = datetime.now(timezone.utc)
-CUTOFF = NOW - timedelta(days=7)
+CUTOFF = NOW - timedelta(days=LOOKBACK_DAYS)
 MAX_PER_RUN = 8
 ATOM = "{http://www.w3.org/2005/Atom}"
 CALLS = Path("data/calls.json")
@@ -117,7 +118,8 @@ def tavily():
     r = requests.post("https://api.tavily.com/search", timeout=30,
                       headers={"Authorization": f"Bearer {TAVILY_KEY}"},
                       json={"query": "Marc Faber interview markets",
-                            "topic": "news", "days": 7, "max_results": 10})
+                            "topic": "news", "days": LOOKBACK_DAYS,
+                            "max_results": 10})
     r.raise_for_status()
     return [item(x["title"], x["url"], urlparse(x["url"]).netloc,
                  x.get("published_date"), x.get("content"))
@@ -126,9 +128,10 @@ def tavily():
 
 def google_news():
     out, total = [], 0
-    for hl, gl, ceid in (("en-GB", "GB", "GB:en"), ("de-CH", "CH", "CH:de")):
+    editions = (("en-GB", "GB", "GB:en"), ("en-US", "US", "US:en"), ("de-CH", "CH", "CH:de"))
+    for hl, gl, ceid in editions:
         root = ET.fromstring(get("https://news.google.com/rss/search", params={
-            "q": '"Marc Faber"', "hl": hl, "gl": gl, "ceid": ceid}).content)
+            "q": f'"Marc Faber" when:{LOOKBACK_DAYS}d', "hl": hl, "gl": gl, "ceid": ceid}).content)
         for e in root.findall("./channel/item"):
             total += 1
             # Redirect links: kept for tapping, treated as headline-only.
