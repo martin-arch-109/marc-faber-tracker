@@ -2,8 +2,18 @@ name: Marc Faber Tracker
 
 on:
   schedule:
-    - cron: "17 6,11,16,20 * * *"   # UTC
+    - cron: "17 6,11,16,20 * * *"   # Regular tracker (UTC)
+    - cron: "0 18 * * 0"            # Sunday Macro Regime Digest (UTC)
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Run mode (track or digest)"
+        required: false
+        default: "track"
+        type: choice
+        options:
+          - track
+          - digest
 
 concurrency:
   group: faber-tracker
@@ -15,25 +25,33 @@ jobs:
   track:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: python tracker.py
+      - name: Run tracker or weekly digest
+        run: |
+          if [ "${{ github.event.schedule }}" = "0 18 * * 0" ] || [ "${{ github.event.inputs.mode }}" = "digest" ]; then
+            python tracker.py --digest
+          else
+            python tracker.py
+          fi
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           GOOGLE_ALERT_FEEDS: ${{ secrets.GOOGLE_ALERT_FEEDS }}
+          PODCAST_FEEDS: ${{ secrets.PODCAST_FEEDS }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
       - name: Save state
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          for f in data/state.json data/calls.json docs/feed.json; do
+          for f in data/state.json data/calls.json docs/feed.json docs/calls.json docs/digests.json; do
             if [ -f "$f" ]; then git add "$f"; fi
           done
           git diff --staged --quiet && exit 0
