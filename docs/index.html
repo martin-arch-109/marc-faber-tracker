@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Marc Faber Macro &amp; UCITS Tracker</title>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --border: #334155;
+      --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8;
+      --bull: #22c55e; --bear: #ef4444; --mix: #f59e0b;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+        --text: #0f172a; --muted: #64748b; --accent: #0284c7;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5; padding: 16px;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 18px; }
+    h1 { font-size: 1.35rem; margin: 0; }
+    .sub { color: var(--muted); font-size: 0.85rem; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 20px; }
+    .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .kpi-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 1.3rem; font-weight: 700; margin-top: 4px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+    .card h2 { font-size: 1.05rem; margin: 0 0 8px; }
+    .badge {
+      display: inline-block; font-size: 0.72rem; font-weight: 700; padding: 2px 8px;
+      border-radius: 999px; text-transform: uppercase; letter-spacing: 0.03em;
+    }
+    .Bullish, .positive { background: rgba(34,197,94,0.16); color: var(--bull); }
+    .Bearish, .negative { background: rgba(239,68,68,0.16); color: var(--bear); }
+    .Mixed, .Unclear, .unclear { background: rgba(245,158,11,0.16); color: var(--mix); }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    select, input {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 0.88rem;
+    }
+    input { flex: 1; min-width: 180px; }
+    .call-row { border-top: 1px solid var(--border); padding: 12px 0; }
+    .call-row:first-child { border-top: none; padding-top: 0; }
+    .meta { font-size: 0.8rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .quote { font-style: italic; color: var(--muted); margin: 6px 0 0; font-size: 0.88rem; }
+    ul { margin: 8px 0 0; padding-left: 18px; }
+    li { margin-bottom: 4px; font-size: 0.92rem; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .pos-ret { color: var(--bull); font-weight: 600; }
+    .neg-ret { color: var(--bear); font-weight: 600; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .tab {
+      background: var(--card); border: 1px solid var(--border); color: var(--text);
+      padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.88rem;
+    }
+    .tab.active { border-color: var(--accent); color: var(--accent); }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Marc Faber Macro &amp; UCITS Tracker</h1>
+    <div class="sub" id="updated">Loading data...</div>
+  </header>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="card" id="digest-box" style="display:none;"></div>
+
+  <div class="tabs">
+    <button class="tab active" onclick="showTab('calls', this)">UCITS Call Scorecard</button>
+    <button class="tab" onclick="showTab('feed', this)">Briefings Feed</button>
+  </div>
+
+  <div class="filters">
+    <input id="q" type="search" placeholder="Filter by asset, quote, or keyword..." oninput="render()" />
+    <select id="assetFilter" onchange="render()">
+      <option value="">All Assets</option>
+      <option value="gold">Gold (IGLN.L)</option>
+      <option value="silver">Silver (ISLN.L)</option>
+      <option value="us_equities">US Equities (CSPX.L)</option>
+      <option value="emerging_markets">Emerging Markets (EIMI.L)</option>
+      <option value="us_long_bonds">US Long Bonds (IDTL.L)</option>
+      <option value="other">Other</option>
+    </select>
+    <select id="stanceFilter" onchange="render()">
+      <option value="">All Stances / Directions</option>
+      <option value="Bearish">Bearish / Negative</option>
+      <option value="Bullish">Bullish / Positive</option>
+      <option value="Mixed">Mixed / Unclear</option>
+    </select>
+  </div>
+
+  <div id="calls-panel" class="card"></div>
+  <div id="feed-panel" class="hidden"></div>
+</div>
+
+<script>
+let FEED = [], CALLS = [], DIGESTS = [], ACTIVE_TAB = 'calls';
+
+async function loadJson(path) {
+  try {
+    const r = await fetch(path + '?t=' + Date.now());
+    return r.ok ? await r.json() : [];
+  } catch { return []; }
+}
+
+function fmtDate(raw) {
+  if (!raw) return '';
+  const d = new Date(raw);
+  return isNaN(d) ? raw : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function fmtRet(v) {
+  if (v === null || v === undefined) return 'Pending';
+  const cls = v >= 0 ? 'pos-ret' : 'neg-ret';
+  return `<span class="${cls}">${v >= 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
+}
+
+function showTab(name, btn) {
+  ACTIVE_TAB = name;
+  document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('calls-panel').classList.toggle('hidden', name !== 'calls');
+  document.getElementById('feed-panel').classList.toggle('hidden', name !== 'feed');
+}
+
+function renderKPIs() {
+  const scored30 = CALLS.filter(c => typeof c.call_return_30d_pct === 'number');
+  const hits30 = scored30.filter(c => c.call_return_30d_pct > 0).length;
+  const hitRate = scored30.length ? Math.round((hits30 / scored30.length) * 100) + '%' : 'Pending';
+  document.getElementById('kpis').innerHTML = `
+    <div class="kpi"><div class="kpi-label">Briefings</div><div class="kpi-val">${FEED.length}</div></div>
+    <div class="kpi"><div class="kpi-label">Logged Calls</div><div class="kpi-val">${CALLS.length}</div></div>
+    <div class="kpi"><div class="kpi-label">30d Scored</div><div class="kpi-val">${scored30.length}</div></div>
+    <div class="kpi"><div class="kpi-label">30d Hit Rate</div><div class="kpi-val">${hitRate}</div></div>
+  `;
+}
+
+function renderDigest() {
+  if (!DIGESTS.length) return;
+  const d = DIGESTS[0];
+  const box = document.getElementById('digest-box');
+  box.style.display = 'block';
+  box.innerHTML = `
+    <div class="meta"><span>SUNDAY MACRO DIGEST</span><span>•</span><span>${d.period_label || ''}</span>
+    <span class="badge Mixed">${d.overall_regime}</span></div>
+    <h2 style="margin-top:6px;">Weekly Macro Regime &amp; Divergence</h2>
+    <p style="margin:6px 0 8px;font-size:0.93rem;">${d.executive_summary}</p>
+    ${(d.consensus_divergence || []).length ? `<ul>${d.consensus_divergence.map(x => `<li>${x}</li>`).join('')}</ul>` : ''}
+  `;
+}
+
+function render() {
+  const q = document.getElementById('q').value.toLowerCase();
+  const asset = document.getElementById('assetFilter').value;
+  const stance = document.getElementById('stanceFilter').value;
+
+  const filteredCalls = [...CALLS].reverse().filter(c => {
+    if (asset && c.asset !== asset) return false;
+    if (stance === 'Bullish' && c.direction !== 'positive') return false;
+    if (stance === 'Bearish' && c.direction !== 'negative') return false;
+    if (stance === 'Mixed' && c.direction !== 'unclear') return false;
+    if (q && !JSON.stringify(c).toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  document.getElementById('calls-panel').innerHTML = filteredCalls.length
+    ? filteredCalls.map(c => `
+      <div class="call-row">
+        <div class="meta">
+          <span class="badge ${c.direction}">${c.direction}</span>
+          <strong>${c.asset_detail || c.asset}</strong>
+          ${c.proxy ? `<span>(${c.proxy}${c.entry_price ? ' @ $' + c.entry_price.toFixed(2) : ''})</span>` : ''}
+          <span>• ${fmtDate(c.published_at || c.logged_at)}</span>
+        </div>
+        <div class="meta" style="margin-top:6px;">
+          <span>Horizon: ${c.horizon || 'not stated'}</span>
+          <span>• 30d Call Return: ${fmtRet(c.call_return_30d_pct)}</span>
+          <span>• 90d Call Return: ${fmtRet(c.call_return_90d_pct)}</span>
+          <span>• <a href="${c.url}" target="_blank" rel="noopener">Source</a></span>
+        </div>
+        ${c.quote ? `<div class="quote">"${c.quote}"</div>` : ''}
+      </div>`).join('')
+    : '<div class="sub">No calls match your current filter.</div>';
+
+  const filteredFeed = FEED.filter(f => {
+    if (stance && f.stance !== stance) return false;
+    if (asset && !(f.asset_classes || []).join(' ').toLowerCase().includes(asset.replace('_', ' '))) return false;
+    if (q && !JSON.stringify(f).toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  document.getElementById('feed-panel').innerHTML = filteredFeed.length
+    ? filteredFeed.map(f => `
+      <div class="card">
+        <div class="meta">
+          <span class="badge ${f.stance}">${f.stance}</span>
+          <span>${f.source}</span>
+          <span>• ${fmtDate(f.published_at)}</span>
+          ${f.grounded ? '<span>• Search Grounded</span>' : ''}
+        </div>
+        <h2 style="margin-top:6px;"><a href="${f.url}" target="_blank" rel="noopener">${f.headline}</a></h2>
+        ${(f.takeaways || []).length ? `<ul>${f.takeaways.map(t => `<li>${t}</li>`).join('')}</ul>` : ''}
+      </div>`).join('')
+    : '<div class="card"><div class="sub">No briefings match your current filter.</div></div>';
+}
+
+(async () => {
+  [FEED, CALLS, DIGESTS] = await Promise.all([
+    loadJson('./feed.json'),
+    loadJson('./calls.json'),
+    loadJson('./digests.json')
+  ]);
+  document.getElementById('updated').textContent = FEED.length
+    ? 'Latest item: ' + fmtDate(FEED[0].published_at)
+    : 'No briefings logged yet';
+  renderKPIs();
+  renderDigest();
+  render();
+})();
+</script>
+</body>
+</html>
